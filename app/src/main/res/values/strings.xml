@@ -3162,4 +3162,8 @@
     <string name="tv_rpn_stats_empty_fmt" translatable="true">No connections have gone through selected servers in the last %1$dh.</string>
     <string name="tv_rpn_stats_logs_subtitle" translatable="true">Inspect individual RPN-routed connections.</string>
     <string name="tv_rpn_stats_window_fmt" translatable="true">%1$dh</string>
+    <string name="lbl_custom_settings" translatable="false">Custom settings</string>
+    <string name="fs_configure_custom_settings_desc" translatable="false">App lock and state export</string>
+    <string name="lbl_export_state" translatable="false">Export State to JSON</string>
+    <string name="lbl_export_state_desc" translatable="false">Save current rethink start/stop state to a JSON file</string>
 </resources>
