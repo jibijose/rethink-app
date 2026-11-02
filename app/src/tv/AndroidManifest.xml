@@ -293,6 +293,9 @@
                 <action android:name="com.celzero.bravedns.intent.action.WG_STOP" />
                 <action android:name="com.celzero.bravedns.intent.action.WG_PAUSE" />
                 <action android:name="com.celzero.bravedns.intent.action.WG_RESUME" />
+                <action android:name="com.celzero.bravedns.intent.action.RUN_STATE" />
+                <action android:name="com.celzero.bravedns.intent.action.LOAD_STATE" />
+                <action android:name="com.celzero.bravedns.intent.action.IMPORT_STATE" />
             </intent-filter>
         </receiver>
         <receiver

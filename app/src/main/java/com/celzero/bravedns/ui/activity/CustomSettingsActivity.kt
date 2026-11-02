@@ -140,10 +140,33 @@ class CustomSettingsActivity : BaseActivity() {
 
             updateAutomationUi()
             updateStateReferencesUi()
+            handleIntent(intent)
         } catch (e: Exception) {
             android.util.Log.e("CustomSettings", "Crash in onCreate", e)
             Toast.makeText(this, "Crash: ${e.message}", Toast.LENGTH_LONG).show()
             finish()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        val stateIdentifier = com.celzero.bravedns.receiver.StateIntentReceiver.extractStateExtra(intent)
+        if (!stateIdentifier.isNullOrBlank()) {
+            Logger.i(LOG_TAG_UI, "CustomSettingsActivity: Intent received to run state '$stateIdentifier'")
+            lifecycleScope.launch {
+                AutomationManager.runStateFile(
+                    context = this@CustomSettingsActivity,
+                    stateIdentifier = stateIdentifier,
+                    source = "Activity Intent"
+                )
+                updateStateReferencesUi()
+            }
         }
     }
 

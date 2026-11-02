@@ -115,6 +115,22 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".receiver.StateIntentReceiver"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="com.celzero.bravedns.intent.action.RUN_STATE" />
+                <action android:name="com.celzero.bravedns.intent.action.LOAD_STATE" />
+                <action android:name="com.celzero.bravedns.intent.action.IMPORT_STATE" />
+                <action android:name="com.celzero.bravedns.intent.action.SWITCH_STATE" />
+                <action android:name="com.celzero.bravedns.intent.action.STATE" />
+                <action android:name="com.celzero.bravedns.RUN_STATE" />
+                <action android:name="com.celzero.bravedns.LOAD_STATE" />
+                <action android:name="com.celzero.bravedns.IMPORT_STATE" />
+            </intent-filter>
+        </receiver>
+
         <activity android:name=".ui.activity.CustomSettingsActivity"
             android:exported="false"
             android:label="@string/lbl_custom_settings"/>

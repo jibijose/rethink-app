@@ -79,6 +79,9 @@ class VpnControlReceiver: BroadcastReceiver(), KoinComponent {
         const val ACTION_WG_STOP = "com.celzero.bravedns.intent.action.WG_STOP"
         const val ACTION_WG_PAUSE = "com.celzero.bravedns.intent.action.WG_PAUSE"
         const val ACTION_WG_RESUME = "com.celzero.bravedns.intent.action.WG_RESUME"
+        const val ACTION_RUN_STATE = "com.celzero.bravedns.intent.action.RUN_STATE"
+        const val ACTION_LOAD_STATE = "com.celzero.bravedns.intent.action.LOAD_STATE"
+        const val ACTION_IMPORT_STATE = "com.celzero.bravedns.intent.action.IMPORT_STATE"
         const val EXTRA_SENDER = "sender"
         const val EXTRA_WG_IDS = "wg_ids"
         private const val STOP_REASON = "tasker_stop"
@@ -123,7 +126,36 @@ class VpnControlReceiver: BroadcastReceiver(), KoinComponent {
             ACTION_STOP -> handleVpnStop(context)
             ACTION_WG_START, ACTION_WG_STOP, ACTION_WG_PAUSE, ACTION_WG_RESUME ->
                 handleWgAction(context, intent)
-            else -> Logger.w(LOG_TAG_VPN, "$TAG Received unknown action: ${intent.action}")
+            ACTION_RUN_STATE, ACTION_LOAD_STATE, ACTION_IMPORT_STATE ->
+                handleStateAction(context, intent)
+            else -> {
+                if (intent.hasExtra("state") || intent.hasExtra("file") || intent.hasExtra("state_name")) {
+                    handleStateAction(context, intent)
+                } else {
+                    Logger.w(LOG_TAG_VPN, "$TAG Received unknown action: ${intent.action}")
+                }
+            }
+        }
+    }
+
+    private fun handleStateAction(context: Context, intent: Intent) {
+        val stateIdentifier = StateIntentReceiver.extractStateExtra(intent)
+        if (stateIdentifier.isNullOrBlank()) {
+            Logger.w(LOG_TAG_VPN, "$TAG missing state extra for ${intent.action}")
+            return
+        }
+        Logger.i(LOG_TAG_VPN, "$TAG handling ${intent.action} for state: $stateIdentifier")
+        val pendingResult = goAsync()
+        appScope.launch {
+            try {
+                com.celzero.bravedns.scheduler.AutomationManager.runStateFile(
+                    context = context.applicationContext,
+                    stateIdentifier = stateIdentifier,
+                    source = "Tasker Intent (${intent.action})"
+                )
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 

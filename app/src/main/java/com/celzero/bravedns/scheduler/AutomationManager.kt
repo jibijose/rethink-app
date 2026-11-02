@@ -568,6 +568,139 @@ object AutomationManager : KoinComponent {
     }
 
     // ------------------------------------------------------------------------
+    // State File Execution
+    // ------------------------------------------------------------------------
+
+    suspend fun runStateFile(
+        context: Context,
+        stateIdentifier: String,
+        source: String = "Intent",
+        executionNote: String = ""
+    ): Boolean = withContext(Dispatchers.IO) {
+        val trimmed = stateIdentifier.trim()
+        if (trimmed.isEmpty()) {
+            val err = "State identifier is empty$executionNote"
+            Logger.e(LOG_TAG_SCHEDULER, "$source: $err")
+            logActivity(context, source, "Run State", "UNKNOWN", "FAILED", err)
+            return@withContext false
+        }
+
+        Logger.i(LOG_TAG_SCHEDULER, "$source: Request to run state for '$trimmed'")
+
+        val candidates = LinkedHashSet<String>()
+        candidates.add(trimmed)
+
+        val ref = getKnownStateFileReference(context, trimmed)
+        if (ref != null) {
+            candidates.add(ref.fileName)
+            candidates.add(ref.stateName)
+        }
+
+        if (trimmed.endsWith(".json", ignoreCase = true)) {
+            candidates.add(trimmed.substringBeforeLast(".json"))
+        } else {
+            candidates.add("$trimmed.json")
+        }
+
+        var targetUri = getAuthorizedFileUri(context, *candidates.toTypedArray())
+
+        if (targetUri == null) {
+            if (trimmed.startsWith("content://") || trimmed.startsWith("file://")) {
+                try {
+                    targetUri = Uri.parse(trimmed)
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_SCHEDULER, "$source: Failed to parse '$trimmed' as URI: ${e.message}")
+                }
+            }
+        }
+
+        val fileLabel = ref?.fileName ?: if (trimmed.endsWith(".json", ignoreCase = true)) trimmed else "$trimmed.json"
+        val stateNameLabel = ref?.stateName ?: trimmed.substringBeforeLast(".json")
+
+        Logger.i(LOG_TAG_SCHEDULER, "$source: Target file label: $fileLabel (state: $stateNameLabel), URI: $targetUri")
+
+        var stateJsonString: String? = null
+        if (targetUri != null) {
+            try {
+                context.contentResolver.openInputStream(targetUri)?.use { inputStream ->
+                    stateJsonString = InputStreamReader(inputStream).readText()
+                }
+            } catch (e: Exception) {
+                Logger.e(LOG_TAG_SCHEDULER, "$source: Failed to read from URI $targetUri: ${e.message}", e)
+            }
+        }
+
+        if (stateJsonString.isNullOrBlank() && (trimmed.isEmpty() || trimmed.equals("rethink_state.json", ignoreCase = true))) {
+            val fallbackUri = getAuthorizedFileUri(context, "rethink_automated_state.json")
+            if (fallbackUri != null) {
+                try {
+                    context.contentResolver.openInputStream(fallbackUri)?.use { inputStream ->
+                        stateJsonString = InputStreamReader(inputStream).readText()
+                    }
+                } catch (e: Exception) {
+                    Logger.e(LOG_TAG_SCHEDULER, "$source: Failed to read fallback URI $fallbackUri: ${e.message}", e)
+                }
+            }
+        }
+
+        if (stateJsonString.isNullOrBlank()) {
+            val localFile = java.io.File(context.filesDir, fileLabel)
+            if (localFile.exists() && localFile.canRead()) {
+                try {
+                    stateJsonString = localFile.readText()
+                    Logger.i(LOG_TAG_SCHEDULER, "$source: Loaded state from internal file: ${localFile.absolutePath}")
+                } catch (e: Exception) {
+                    Logger.e(LOG_TAG_SCHEDULER, "$source: Failed to read local file: ${e.message}", e)
+                }
+            }
+        }
+
+        if (stateJsonString.isNullOrBlank()) {
+            val err = "No valid state file found for '$trimmed' (candidates: ${candidates.joinToString()}). Ensure the file is authorized in Automation Setup.$executionNote"
+            Logger.e(LOG_TAG_SCHEDULER, "$source: $err")
+            logActivity(context, source, "Run State", fileLabel, "FAILED", err)
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Rethink: State file not found for '$trimmed'",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            return@withContext false
+        }
+
+        return@withContext try {
+            val cleanJson = if (stateJsonString!!.startsWith("\uFEFF")) stateJsonString!!.substring(1).trim() else stateJsonString!!.trim()
+            val json = JSONObject(cleanJson)
+            Logger.i(LOG_TAG_SCHEDULER, "$source: Applying state rules from $fileLabel...")
+            importStateFromJson(context, json)
+            val successMsg = "State '$stateNameLabel' ($fileLabel) applied successfully$executionNote"
+            Logger.i(LOG_TAG_SCHEDULER, "$source: $successMsg")
+            logActivity(context, source, "Run State", fileLabel, "SUCCESS", successMsg)
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Rethink: Loaded state $stateNameLabel",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            true
+        } catch (e: Exception) {
+            val err = "Error applying state from '$fileLabel': ${e.message}$executionNote"
+            Logger.e(LOG_TAG_SCHEDULER, "$source: $err", e)
+            logActivity(context, source, "Run State", fileLabel, "FAILED", err)
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Rethink: Error loading state: ${e.message}",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            false
+        }
+    }
+
+    // ------------------------------------------------------------------------
     // Command Execution Engine
     // ------------------------------------------------------------------------
 
@@ -599,55 +732,13 @@ object AutomationManager : KoinComponent {
         }
 
         return@withContext when {
-            command == "import" && data == "state" -> {
-                val targetUri = if (customFile.isNotEmpty()) {
-                    getAuthorizedFileUri(context, customFile)
-                } else {
-                    getAuthorizedFileUri(context, "rethink_state.json", "state.json")
-                }
-                var stateJsonString: String? = null
-                if (targetUri != null) {
-                    try {
-                        context.contentResolver.openInputStream(targetUri)?.use { inputStream ->
-                            stateJsonString = InputStreamReader(inputStream).readText()
-                        }
-                    } catch (e: Exception) {
-                        Logger.e(LOG_TAG_UI, "Failed to read $targetUri: ${e.message}", e)
-                    }
-                }
-                if (stateJsonString.isNullOrBlank() && customFile.isEmpty()) {
-                    val fallbackUri = getAuthorizedFileUri(context, "rethink_automated_state.json")
-                    if (fallbackUri != null) {
-                        try {
-                            context.contentResolver.openInputStream(fallbackUri)?.use { inputStream ->
-                                stateJsonString = InputStreamReader(inputStream).readText()
-                            }
-                        } catch (e: Exception) {
-                            Logger.e(LOG_TAG_UI, "Failed to read fallback: ${e.message}", e)
-                        }
-                    }
-                }
-                if (stateJsonString.isNullOrBlank()) {
-                    val err = "No valid state file found for '$fileLabel'.$executionNote"
-                    Logger.e(LOG_TAG_UI, err)
-                    logActivity(context, "Automated", "Import State", fileLabel, "FAILED", err)
-                    false
-                } else {
-                    try {
-                        val cleanJson = if (stateJsonString!!.startsWith("\uFEFF")) stateJsonString!!.substring(1).trim() else stateJsonString!!.trim()
-                        val json = JSONObject(cleanJson)
-                        importStateFromJson(context, json)
-                        val successMsg = "Firewall & DNS rules reloaded$executionNote"
-                        Logger.i(LOG_TAG_UI, "Command executed: State imported successfully from $fileLabel$executionNote")
-                        logActivity(context, "Automated", "Import State", fileLabel, "SUCCESS", successMsg)
-                        true
-                    } catch (e: Exception) {
-                        val err = "Error applying state: ${e.message}$executionNote"
-                        Logger.e(LOG_TAG_UI, err, e)
-                        logActivity(context, "Automated", "Import State", fileLabel, "FAILED", err)
-                        false
-                    }
-                }
+            ((command == "import" || command == "run") && data == "state") || command == "state" -> {
+                runStateFile(
+                    context = context,
+                    stateIdentifier = customFile.ifEmpty { "rethink_state.json" },
+                    source = if (isCatchUp) "Catch-up" else "Automated",
+                    executionNote = executionNote
+                )
             }
 
             command == "export" && data == "state" -> {
