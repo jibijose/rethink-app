@@ -132,7 +132,14 @@ class CustomSettingsActivity : BaseActivity() {
                 showJobsDialog()
             }
 
+            b.acsStateReferencesClear.setOnClickListener {
+                AutomationManager.clearKnownStateFiles(this)
+                updateStateReferencesUi()
+                Toast.makeText(this, "Cleared state file references", Toast.LENGTH_SHORT).show()
+            }
+
             updateAutomationUi()
+            updateStateReferencesUi()
         } catch (e: Exception) {
             android.util.Log.e("CustomSettings", "Crash in onCreate", e)
             Toast.makeText(this, "Crash: ${e.message}", Toast.LENGTH_LONG).show()
@@ -143,6 +150,7 @@ class CustomSettingsActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         updateAutomationUi()
+        updateStateReferencesUi()
         AutomationManager.init(this)
     }
 
@@ -442,6 +450,14 @@ class CustomSettingsActivity : BaseActivity() {
                                 org.json.JSONArray()
                             }
 
+                            val loadedStateRefs = AutomationManager.extractStateReferencesFromCommandJson(cleanJson)
+                            if (loadedStateRefs.isNotEmpty()) {
+                                AutomationManager.saveKnownStateFiles(this@CustomSettingsActivity, loadedStateRefs)
+                                withContext(Dispatchers.Main) {
+                                    updateStateReferencesUi()
+                                }
+                            }
+
                             if (commandsArray.length() == 0) {
                                 logActivity("Manual", "Import Commands", commandsFileName, "FAILED", "No executable commands found")
                                 MaterialAlertDialogBuilder(this@CustomSettingsActivity, R.style.App_Dialog_NoDim)
@@ -467,7 +483,11 @@ class CustomSettingsActivity : BaseActivity() {
 
                                 val command = cmdObj.optString("command").trim().lowercase()
                                 val data = cmdObj.optString("data").trim().lowercase()
-                                val customFile = cmdObj.optString("file", "").trim()
+                                val customFile = cmdObj.optString("file", "").trim().ifEmpty {
+                                    cmdObj.optString("state", "").trim().ifEmpty {
+                                        cmdObj.optString("reference", "").trim()
+                                    }
+                                }
                                 val (_, daysLabel) = parseDays(cmdObj)
                                 val executeAtStr = if (cmdObj.has("executeAt") && !cmdObj.isNull("executeAt")) {
                                     cmdObj.getString("executeAt").trim()
@@ -1336,45 +1356,88 @@ class CustomSettingsActivity : BaseActivity() {
     }
 
     private fun getAuthorizedFileUri(vararg candidateNames: String): android.net.Uri? {
-        val prefs = getSharedPreferences("RethinkPrefs", Context.MODE_PRIVATE)
-        val jsonString = prefs.getString("authorized_files_map", "{}") ?: "{}"
-        try {
-            val jsonObject = JSONObject(jsonString)
-            // 1. Exact match on candidate names
-            for (name in candidateNames) {
-                val trimmed = name.trim()
-                if (jsonObject.has(trimmed)) {
-                    val uriStr = jsonObject.getString(trimmed)
-                    if (!uriStr.isNullOrEmpty()) return android.net.Uri.parse(uriStr)
+        return AutomationManager.getAuthorizedFileUri(this, *candidateNames)
+    }
+
+    private fun updateStateReferencesUi() {
+        val refs = AutomationManager.getKnownStateFiles(this)
+        b.acsStateReferencesCount.text = "(${refs.size})"
+        b.acsStateReferencesContainer.removeAllViews()
+
+        if (refs.isEmpty()) {
+            b.acsStateReferencesEmpty.visibility = android.view.View.VISIBLE
+            b.acsStateReferencesContainer.visibility = android.view.View.GONE
+            b.acsStateReferencesClear.visibility = android.view.View.GONE
+        } else {
+            b.acsStateReferencesEmpty.visibility = android.view.View.GONE
+            b.acsStateReferencesContainer.visibility = android.view.View.VISIBLE
+            b.acsStateReferencesClear.visibility = android.view.View.VISIBLE
+
+            for (ref in refs) {
+                val itemBinding = com.celzero.bravedns.databinding.ItemStateReferenceBinding.inflate(
+                    layoutInflater,
+                    b.acsStateReferencesContainer,
+                    false
+                )
+                itemBinding.tvReferenceFileName.text = ref.fileName
+                itemBinding.tvReferenceStateName.text = "State Name: ${ref.stateName}"
+
+                val uri = AutomationManager.getAuthorizedFileUri(this, ref.fileName, ref.stateName)
+                val isAuthorized = (uri != null)
+                if (isAuthorized) {
+                    itemBinding.tvReferenceAuthStatus.text = "✓ Authorized"
+                    itemBinding.tvReferenceAuthStatus.setTextColor(android.graphics.Color.parseColor("#2E7D32"))
+                } else {
+                    itemBinding.tvReferenceAuthStatus.text = "⚠️ Not Authorized"
+                    itemBinding.tvReferenceAuthStatus.setTextColor(android.graphics.Color.parseColor("#E65100"))
                 }
-            }
-            // 2. Case-insensitive match on candidate names
-            val keys = jsonObject.keys()
-            val keyList = mutableListOf<String>()
-            while (keys.hasNext()) {
-                keyList.add(keys.next())
-            }
-            for (candidate in candidateNames) {
-                val trimmed = candidate.trim()
-                val matchedKey = keyList.find { it.trim().equals(trimmed, ignoreCase = true) }
-                if (matchedKey != null) {
-                    val uriStr = jsonObject.getString(matchedKey)
-                    if (!uriStr.isNullOrEmpty()) return android.net.Uri.parse(uriStr)
+
+                itemBinding.root.setOnClickListener {
+                    if (isAuthorized) {
+                        MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
+                            .setTitle(ref.fileName)
+                            .setMessage("Reference State Name: ${ref.stateName}\nState File Name: ${ref.fileName}\n\nStatus: Authorized\nURI: $uri\n\nWould you like to import this state now?")
+                            .setPositiveButton("Import Now") { _, _ ->
+                                lifecycleScope.launch {
+                                    try {
+                                        val jsonStr = withContext(Dispatchers.IO) {
+                                            contentResolver.openInputStream(uri)?.use { inputStream ->
+                                                InputStreamReader(inputStream).readText()
+                                            }
+                                        }
+                                        if (!jsonStr.isNullOrBlank()) {
+                                            val clean = if (jsonStr.startsWith("\uFEFF")) jsonStr.substring(1).trim() else jsonStr.trim()
+                                            val stateJson = JSONObject(clean)
+                                            importStateFromJson(stateJson)
+                                            logActivity("Manual", "Import State", ref.fileName, "SUCCESS", "State imported from reference ${ref.stateName}")
+                                            Toast.makeText(this@CustomSettingsActivity, "State imported: ${ref.stateName}", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(this@CustomSettingsActivity, "File is empty (0 bytes)", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } catch (e: Exception) {
+                                        val err = e.message ?: "Unknown error"
+                                        logActivity("Manual", "Import State", ref.fileName, "FAILED", err)
+                                        Toast.makeText(this@CustomSettingsActivity, "Error importing state: $err", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    } else {
+                        MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
+                            .setTitle(ref.fileName)
+                            .setMessage("Reference State Name: ${ref.stateName}\nState File Name: ${ref.fileName}\n\nStatus: Not authorized yet in Automation Setup.\n\nAuthorize this file to allow automated importing.")
+                            .setPositiveButton("Open Setup") { _, _ ->
+                                startActivity(Intent(this, AuthorizedFilesActivity::class.java))
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
                 }
+
+                b.acsStateReferencesContainer.addView(itemBinding.root)
             }
-            // 3. Substring match fallback (e.g. key contains "automated_state" or "stats.xls")
-            for (candidate in candidateNames) {
-                val trimmed = candidate.trim()
-                val matchedKey = keyList.find { it.contains(trimmed, ignoreCase = true) }
-                if (matchedKey != null) {
-                    val uriStr = jsonObject.getString(matchedKey)
-                    if (!uriStr.isNullOrEmpty()) return android.net.Uri.parse(uriStr)
-                }
-            }
-        } catch (e: Exception) {
-            Logger.e(LOG_TAG_UI, "Error reading authorized_files_map: ${e.message}", e)
         }
-        return null
     }
 
     private fun getAuthorizedFilesCount(): Int {

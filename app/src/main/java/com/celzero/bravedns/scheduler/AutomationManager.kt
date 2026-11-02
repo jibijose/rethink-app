@@ -63,12 +63,55 @@ data class PersistentJobInfo(
     var lastExecutedTime: Long = 0L
 )
 
+data class StateFileReference(
+    val stateName: String,
+    val fileName: String
+) {
+    fun toJson(): JSONObject {
+        return JSONObject().apply {
+            put("stateName", stateName)
+            put("fileName", fileName)
+        }
+    }
+
+    companion object {
+        fun fromJson(json: JSONObject): StateFileReference? {
+            val stateName = json.optString("stateName", "").trim()
+            val fileName = json.optString("fileName", "").trim()
+            if (stateName.isEmpty() && fileName.isEmpty()) return null
+            val resolvedFileName = if (fileName.isNotEmpty()) {
+                if (fileName.endsWith(".json", ignoreCase = true)) fileName else "$fileName.json"
+            } else {
+                "$stateName.json"
+            }
+            val resolvedStateName = if (stateName.isNotEmpty()) {
+                stateName
+            } else {
+                resolvedFileName.substringBeforeLast(".json")
+            }
+            return StateFileReference(resolvedStateName, resolvedFileName)
+        }
+
+        fun fromFileName(input: String): StateFileReference {
+            val trimmed = input.trim().substringAfterLast('/').substringAfterLast('\\')
+            val fileName = if (trimmed.endsWith(".json", ignoreCase = true)) trimmed else "$trimmed.json"
+            val stateName = if (trimmed.endsWith(".json", ignoreCase = true)) {
+                trimmed.substringBeforeLast(".json")
+            } else {
+                trimmed
+            }
+            return StateFileReference(stateName = stateName, fileName = fileName)
+        }
+    }
+}
+
 object AutomationManager : KoinComponent {
 
     private const val PREFS_NAME = "RethinkPrefs"
     private const val KEY_PERSISTENT_JOBS = "persistent_automation_jobs"
     private const val KEY_ACTIVITY_LOGS = "activity_logs_json"
     private const val KEY_AUTHORIZED_FILES = "authorized_files_map"
+    private const val KEY_KNOWN_STATE_FILES = "known_state_files_json"
 
     private val persistentState by inject<PersistentState>()
     private val customIpRepository by inject<CustomIpRepository>()
@@ -173,6 +216,147 @@ object AutomationManager : KoinComponent {
         activeJobCoroutines.clear()
         savePersistentJobs(context, emptyList())
         Logger.i(LOG_TAG_SCHEDULER, "All persistent scheduled jobs cleared")
+    }
+
+    // ------------------------------------------------------------------------
+    // Known State References Persistence & Parsing
+    // ------------------------------------------------------------------------
+
+    @Synchronized
+    fun getKnownStateFiles(context: Context): MutableList<StateFileReference> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val jsonStr = prefs.getString(KEY_KNOWN_STATE_FILES, "[]") ?: "[]"
+        val list = mutableListOf<StateFileReference>()
+        try {
+            val array = JSONArray(jsonStr)
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val ref = StateFileReference.fromJson(obj)
+                if (ref != null) {
+                    list.add(ref)
+                }
+            }
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_SCHEDULER, "Error reading known state files: ${e.message}", e)
+        }
+        return list
+    }
+
+    @Synchronized
+    fun saveKnownStateFiles(context: Context, references: List<StateFileReference>) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val array = JSONArray()
+        for (ref in references) {
+            array.put(ref.toJson())
+        }
+        prefs.edit().putString(KEY_KNOWN_STATE_FILES, array.toString()).apply()
+        Logger.i(LOG_TAG_SCHEDULER, "Saved ${references.size} known state file references")
+    }
+
+    @Synchronized
+    fun clearKnownStateFiles(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_KNOWN_STATE_FILES).apply()
+        Logger.i(LOG_TAG_SCHEDULER, "Cleared known state file references")
+    }
+
+    fun getKnownStateFileReference(context: Context, nameOrFile: String): StateFileReference? {
+        val trimmed = nameOrFile.trim().substringAfterLast('/').substringAfterLast('\\')
+        if (trimmed.isEmpty()) return null
+        val all = getKnownStateFiles(context)
+        return all.find {
+            it.stateName.equals(trimmed, ignoreCase = true) ||
+            it.fileName.equals(trimmed, ignoreCase = true) ||
+            it.stateName.equals(trimmed.substringBeforeLast(".json"), ignoreCase = true) ||
+            it.fileName.equals("$trimmed.json", ignoreCase = true)
+        }
+    }
+
+    fun extractStateReferencesFromCommandJson(jsonString: String): List<StateFileReference> {
+        val results = LinkedHashMap<String, StateFileReference>()
+
+        fun addIfState(candidate: String) {
+            val trimmed = candidate.trim().substringAfterLast('/').substringAfterLast('\\')
+            if (trimmed.isEmpty()) return
+            // Ignore stats files (excel)
+            if (trimmed.endsWith(".xls", ignoreCase = true) || trimmed.endsWith(".xlsx", ignoreCase = true)) {
+                return
+            }
+            val ref = StateFileReference.fromFileName(trimmed)
+            results[ref.fileName.lowercase(Locale.ROOT)] = ref
+        }
+
+        try {
+            val clean = if (jsonString.startsWith("\uFEFF")) jsonString.substring(1).trim() else jsonString.trim()
+            val root = org.json.JSONTokener(clean).nextValue()
+
+            fun inspectObject(obj: JSONObject) {
+                if (obj.has("file")) {
+                    val f = obj.get("file")
+                    if (f is JSONArray) {
+                        for (i in 0 until f.length()) {
+                            addIfState(f.optString(i, ""))
+                        }
+                    } else if (f is String) {
+                        addIfState(f)
+                    }
+                }
+                if (obj.has("files")) {
+                    val f = obj.get("files")
+                    if (f is JSONArray) {
+                        for (i in 0 until f.length()) {
+                            addIfState(f.optString(i, ""))
+                        }
+                    } else if (f is String) {
+                        addIfState(f)
+                    }
+                }
+                if (obj.has("state")) {
+                    val s = obj.optString("state", "")
+                    if (s.isNotEmpty()) addIfState(s)
+                }
+                if (obj.has("reference")) {
+                    val r = obj.optString("reference", "")
+                    if (r.isNotEmpty()) addIfState(r)
+                }
+            }
+
+            if (root is JSONArray) {
+                for (i in 0 until root.length()) {
+                    val item = root.opt(i)
+                    if (item is JSONObject) {
+                        inspectObject(item)
+                    } else if (item is String) {
+                        addIfState(item)
+                    }
+                }
+            } else if (root is JSONObject) {
+                inspectObject(root)
+                val commands = root.optJSONArray("commands")
+                if (commands != null) {
+                    for (i in 0 until commands.length()) {
+                        val cmdObj = commands.optJSONObject(i) ?: continue
+                        inspectObject(cmdObj)
+                    }
+                }
+                val stateFiles = root.optJSONArray("state_files") ?: root.optJSONArray("stateFiles")
+                if (stateFiles != null) {
+                    for (i in 0 until stateFiles.length()) {
+                        addIfState(stateFiles.optString(i, ""))
+                    }
+                }
+                val files = root.optJSONArray("files")
+                if (files != null) {
+                    for (i in 0 until files.length()) {
+                        addIfState(files.optString(i, ""))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_SCHEDULER, "Error extracting state references from command json: ${e.message}", e)
+        }
+
+        return results.values.toList()
     }
 
     // ------------------------------------------------------------------------
@@ -395,7 +579,11 @@ object AutomationManager : KoinComponent {
     ): Boolean = withContext(Dispatchers.IO) {
         val command = cmdObj.optString("command").trim().lowercase()
         val data = cmdObj.optString("data").trim().lowercase()
-        val customFile = cmdObj.optString("file", "").trim()
+        val customFile = cmdObj.optString("file", "").trim().ifEmpty {
+            cmdObj.optString("state", "").trim().ifEmpty {
+                cmdObj.optString("reference", "").trim()
+            }
+        }
         val defaultFile = when {
             data == "stats" -> "rethink_automated_stats.xls"
             command == "export" && data == "state" -> "rethink_automated_state.json"
@@ -810,10 +998,26 @@ object AutomationManager : KoinComponent {
         val jsonString = prefs.getString(KEY_AUTHORIZED_FILES, "{}") ?: "{}"
         try {
             val jsonObject = JSONObject(jsonString)
-            for (name in candidateNames) {
-                val trimmed = name.trim()
-                if (jsonObject.has(trimmed)) {
-                    val uriStr = jsonObject.getString(trimmed)
+            val expandedCandidates = LinkedHashSet<String>()
+            for (candidate in candidateNames) {
+                val trimmed = candidate.trim()
+                if (trimmed.isEmpty()) continue
+                expandedCandidates.add(trimmed)
+                val ref = getKnownStateFileReference(context, trimmed)
+                if (ref != null) {
+                    expandedCandidates.add(ref.fileName)
+                    expandedCandidates.add(ref.stateName)
+                }
+                if (trimmed.endsWith(".json", ignoreCase = true)) {
+                    expandedCandidates.add(trimmed.substringBeforeLast(".json"))
+                } else if (!trimmed.endsWith(".xls", ignoreCase = true) && !trimmed.endsWith(".xlsx", ignoreCase = true)) {
+                    expandedCandidates.add("$trimmed.json")
+                }
+            }
+
+            for (name in expandedCandidates) {
+                if (jsonObject.has(name)) {
+                    val uriStr = jsonObject.getString(name)
                     if (!uriStr.isNullOrEmpty()) return Uri.parse(uriStr)
                 }
             }
@@ -822,17 +1026,15 @@ object AutomationManager : KoinComponent {
             while (keys.hasNext()) {
                 keyList.add(keys.next())
             }
-            for (candidate in candidateNames) {
-                val trimmed = candidate.trim()
-                val matchedKey = keyList.find { it.trim().equals(trimmed, ignoreCase = true) }
+            for (candidate in expandedCandidates) {
+                val matchedKey = keyList.find { it.trim().equals(candidate, ignoreCase = true) }
                 if (matchedKey != null) {
                     val uriStr = jsonObject.getString(matchedKey)
                     if (!uriStr.isNullOrEmpty()) return Uri.parse(uriStr)
                 }
             }
-            for (candidate in candidateNames) {
-                val trimmed = candidate.trim()
-                val matchedKey = keyList.find { it.contains(trimmed, ignoreCase = true) }
+            for (candidate in expandedCandidates) {
+                val matchedKey = keyList.find { it.contains(candidate, ignoreCase = true) }
                 if (matchedKey != null) {
                     val uriStr = jsonObject.getString(matchedKey)
                     if (!uriStr.isNullOrEmpty()) return Uri.parse(uriStr)
