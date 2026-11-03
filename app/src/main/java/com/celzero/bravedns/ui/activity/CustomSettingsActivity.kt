@@ -132,14 +132,7 @@ class CustomSettingsActivity : BaseActivity() {
                 showJobsDialog()
             }
 
-            b.acsStateReferencesClear.setOnClickListener {
-                AutomationManager.clearKnownStateFiles(this)
-                updateStateReferencesUi()
-                Toast.makeText(this, "Cleared state file references", Toast.LENGTH_SHORT).show()
-            }
-
             updateAutomationUi()
-            updateStateReferencesUi()
             handleIntent(intent)
         } catch (e: Exception) {
             android.util.Log.e("CustomSettings", "Crash in onCreate", e)
@@ -165,7 +158,6 @@ class CustomSettingsActivity : BaseActivity() {
                     stateIdentifier = stateIdentifier,
                     source = "Activity Intent"
                 )
-                updateStateReferencesUi()
             }
         }
     }
@@ -173,7 +165,6 @@ class CustomSettingsActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         updateAutomationUi()
-        updateStateReferencesUi()
         AutomationManager.init(this)
     }
 
@@ -471,14 +462,6 @@ class CustomSettingsActivity : BaseActivity() {
                                 root.optJSONArray("commands") ?: org.json.JSONArray()
                             } else {
                                 org.json.JSONArray()
-                            }
-
-                            val loadedStateRefs = AutomationManager.extractStateReferencesFromCommandJson(cleanJson)
-                            if (loadedStateRefs.isNotEmpty()) {
-                                AutomationManager.saveKnownStateFiles(this@CustomSettingsActivity, loadedStateRefs)
-                                withContext(Dispatchers.Main) {
-                                    updateStateReferencesUi()
-                                }
                             }
 
                             if (commandsArray.length() == 0) {
@@ -1380,87 +1363,6 @@ class CustomSettingsActivity : BaseActivity() {
 
     private fun getAuthorizedFileUri(vararg candidateNames: String): android.net.Uri? {
         return AutomationManager.getAuthorizedFileUri(this, *candidateNames)
-    }
-
-    private fun updateStateReferencesUi() {
-        val refs = AutomationManager.getKnownStateFiles(this)
-        b.acsStateReferencesCount.text = "(${refs.size})"
-        b.acsStateReferencesContainer.removeAllViews()
-
-        if (refs.isEmpty()) {
-            b.acsStateReferencesEmpty.visibility = android.view.View.VISIBLE
-            b.acsStateReferencesContainer.visibility = android.view.View.GONE
-            b.acsStateReferencesClear.visibility = android.view.View.GONE
-        } else {
-            b.acsStateReferencesEmpty.visibility = android.view.View.GONE
-            b.acsStateReferencesContainer.visibility = android.view.View.VISIBLE
-            b.acsStateReferencesClear.visibility = android.view.View.VISIBLE
-
-            for (ref in refs) {
-                val itemBinding = com.celzero.bravedns.databinding.ItemStateReferenceBinding.inflate(
-                    layoutInflater,
-                    b.acsStateReferencesContainer,
-                    false
-                )
-                itemBinding.tvReferenceFileName.text = ref.fileName
-                itemBinding.tvReferenceStateName.text = "State Name: ${ref.stateName}"
-
-                val uri = AutomationManager.getAuthorizedFileUri(this, ref.fileName, ref.stateName)
-                val isAuthorized = (uri != null)
-                if (isAuthorized) {
-                    itemBinding.tvReferenceAuthStatus.text = "✓ Authorized"
-                    itemBinding.tvReferenceAuthStatus.setTextColor(android.graphics.Color.parseColor("#2E7D32"))
-                } else {
-                    itemBinding.tvReferenceAuthStatus.text = "⚠️ Not Authorized"
-                    itemBinding.tvReferenceAuthStatus.setTextColor(android.graphics.Color.parseColor("#E65100"))
-                }
-
-                itemBinding.root.setOnClickListener {
-                    if (isAuthorized) {
-                        MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
-                            .setTitle(ref.fileName)
-                            .setMessage("Reference State Name: ${ref.stateName}\nState File Name: ${ref.fileName}\n\nStatus: Authorized\nURI: $uri\n\nWould you like to import this state now?")
-                            .setPositiveButton("Import Now") { _, _ ->
-                                lifecycleScope.launch {
-                                    try {
-                                        val jsonStr = withContext(Dispatchers.IO) {
-                                            contentResolver.openInputStream(uri)?.use { inputStream ->
-                                                InputStreamReader(inputStream).readText()
-                                            }
-                                        }
-                                        if (!jsonStr.isNullOrBlank()) {
-                                            val clean = if (jsonStr.startsWith("\uFEFF")) jsonStr.substring(1).trim() else jsonStr.trim()
-                                            val stateJson = JSONObject(clean)
-                                            importStateFromJson(stateJson)
-                                            logActivity("Manual", "Import State", ref.fileName, "SUCCESS", "State imported from reference ${ref.stateName}")
-                                            Toast.makeText(this@CustomSettingsActivity, "State imported: ${ref.stateName}", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            Toast.makeText(this@CustomSettingsActivity, "File is empty (0 bytes)", Toast.LENGTH_SHORT).show()
-                                        }
-                                    } catch (e: Exception) {
-                                        val err = e.message ?: "Unknown error"
-                                        logActivity("Manual", "Import State", ref.fileName, "FAILED", err)
-                                        Toast.makeText(this@CustomSettingsActivity, "Error importing state: $err", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                    } else {
-                        MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
-                            .setTitle(ref.fileName)
-                            .setMessage("Reference State Name: ${ref.stateName}\nState File Name: ${ref.fileName}\n\nStatus: Not authorized yet in Automation Setup.\n\nAuthorize this file to allow automated importing.")
-                            .setPositiveButton("Open Setup") { _, _ ->
-                                startActivity(Intent(this, AuthorizedFilesActivity::class.java))
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                    }
-                }
-
-                b.acsStateReferencesContainer.addView(itemBinding.root)
-            }
-        }
     }
 
     private fun getAuthorizedFilesCount(): Int {

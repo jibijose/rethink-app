@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.celzero.bravedns.scheduler.AutomationManager
-import com.celzero.bravedns.scheduler.StateFileReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -98,11 +97,6 @@ class StateIntentReceiverTest {
         val intent = Intent(StateIntentReceiver.ACTION_RUN_STATE).apply {
             putExtra("state", "rethink_state_1100")
         }
-        // Save known state reference first
-        AutomationManager.saveKnownStateFiles(
-            context,
-            listOf(StateFileReference("rethink_state_1100", "rethink_state_1100.json"))
-        )
 
         // Should not crash and should trigger background execution
         receiver.onReceive(context, intent)
