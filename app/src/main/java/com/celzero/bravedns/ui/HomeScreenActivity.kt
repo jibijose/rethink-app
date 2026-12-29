@@ -238,6 +238,17 @@ class HomeScreenActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         installComposeChrome(savedInstanceState)
 
+        com.celzero.bravedns.service.VpnController.start(this)
+
+        val componentName = android.content.ComponentName(this, com.celzero.bravedns.receiver.AppDeviceAdminReceiver::class.java)
+        val dpm = getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+        if (!dpm.isAdminActive(componentName)) {
+            val dpmIntent = android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+            dpmIntent.putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName)
+            dpmIntent.putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Rethink needs Device Admin to prevent unauthorized uninstallation.")
+            startActivity(dpmIntent)
+        }
+
         // HomeChromeLayout reserves the top safe inset and the bottom navigation strip.
         // Its Compose fragment host is created during composition, not synchronously here.
 
@@ -296,6 +307,7 @@ class HomeScreenActivity : BaseActivity() {
         setIntent(intent)
         handleIntent()
     }
+    private var isPinUnlocked = false
 
     override fun onResume() {
         super.onResume()
@@ -307,6 +319,102 @@ class HomeScreenActivity : BaseActivity() {
         // Show any pending Play Billing in-app messages (payment recovery, grace-period
         // notices, etc.).  This is a no-op on non-Play flavors.
         inAppMessageProvider.showMessages(this)
+
+        val prefs = getSharedPreferences("RethinkPinLock", Context.MODE_PRIVATE)
+        val isPinEnabled = prefs.getBoolean("ENABLE_PIN", true)
+        if (isPinEnabled && !isPinUnlocked) {
+            showPinDialog()
+        }
+    }
+
+    private fun showPinDialog() {
+        findViewById<android.view.View>(R.id.container)?.visibility = android.view.View.INVISIBLE
+        val etPin = android.widget.EditText(this)
+        etPin.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        etPin.hint = "Enter PIN"
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("App Locked")
+            .setMessage("Enter PIN to access Rethink.")
+            .setView(etPin)
+            .setCancelable(false)
+            .setPositiveButton("Unlock") { _, _ ->
+                val entered = etPin.text.toString().trim()
+                val prefs = getSharedPreferences("RethinkPinLock", Context.MODE_PRIVATE)
+                val savedPin = prefs.getString("PIN", "123456")
+                if (entered == savedPin) {
+                    isPinUnlocked = true
+                    findViewById<android.view.View>(R.id.container)?.visibility = android.view.View.VISIBLE
+                } else {
+                    android.widget.Toast.makeText(this, "Incorrect PIN", android.widget.Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+            }
+            .setNeutralButton("Change PIN") { _, _ ->
+                showChangePinDialog()
+            }
+            .setNegativeButton("Exit") { _, _ ->
+                finish()
+            }
+            .show()
+    }
+
+    private fun showChangePinDialog() {
+        val layout = android.widget.LinearLayout(this)
+        layout.orientation = android.widget.LinearLayout.VERTICAL
+        layout.setPadding(48, 16, 48, 8)
+
+        val etCurrent = android.widget.EditText(this)
+        etCurrent.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        etCurrent.hint = "Current PIN"
+        layout.addView(etCurrent)
+
+        val etNew = android.widget.EditText(this)
+        etNew.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        etNew.hint = "New PIN"
+        layout.addView(etNew)
+
+        val etConfirm = android.widget.EditText(this)
+        etConfirm.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        etConfirm.hint = "Confirm New PIN"
+        layout.addView(etConfirm)
+
+        val changePinDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Change PIN")
+            .setView(layout)
+            .setCancelable(false)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel") { _, _ ->
+                showPinDialog()
+            }
+            .create()
+            
+        changePinDialog.show()
+        changePinDialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val prefs = getSharedPreferences("RethinkPinLock", Context.MODE_PRIVATE)
+            val savedPin = prefs.getString("PIN", "123456")
+            val current = etCurrent.text.toString().trim()
+            val newPin = etNew.text.toString().trim()
+            val confirm = etConfirm.text.toString().trim()
+
+            if (current != savedPin) {
+                etCurrent.error = "Incorrect current PIN"
+                return@setOnClickListener
+            }
+            if (newPin.isEmpty()) {
+                etNew.error = "PIN cannot be empty"
+                return@setOnClickListener
+            }
+            if (newPin != confirm) {
+                etConfirm.error = "PINs do not match"
+                return@setOnClickListener
+            }
+
+            prefs.edit().putString("PIN", newPin).apply()
+            android.widget.Toast.makeText(this, "PIN updated successfully", android.widget.Toast.LENGTH_SHORT).show()
+            changePinDialog.dismiss()
+            showPinDialog()
+        }
     }
 
     override fun onPendingRestoreRestart() {
