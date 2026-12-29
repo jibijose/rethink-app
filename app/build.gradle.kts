@@ -705,4 +705,7 @@ dependencies {
     "playImplementation"(platform(libs.googleFirebaseFirebaseBom))
     "playImplementation"(libs.googleFirebaseFirebaseCrashlytics)
     "playImplementation"(libs.googleFirebaseFirebaseCrashlyticsNdk)
+
+    // Android port of Apache POI for Excel export (.xls only)
+    implementation("com.github.SUPERCILEX.poi-android:poi:3.17")
 }

@@ -68,3 +68,5 @@ allprojects {
 tasks.register<Delete>("clean") {
     delete(layout.buildDirectory)
 }
+
+apply(from = "gradle/supabase.gradle.kts")
