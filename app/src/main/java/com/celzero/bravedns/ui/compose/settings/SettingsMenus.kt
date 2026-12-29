@@ -54,6 +54,8 @@ class ConfigureMenuState(context: Context) {
     val fsAntiCensorshipTv = WgControlState().apply { text = context.getString(R.string.anti_censorship_title) }
     val fsAdvancedCard = WgControlState()
     val fsAdvancedTv = WgControlState().apply { text = context.getString(R.string.lbl_advanced) }
+    val fsCustomSettingsCard = WgControlState()
+    val fsCustomSettingsTv = WgControlState().apply { text = context.getString(R.string.lbl_custom_settings) }
 }
 
 @Composable
@@ -84,6 +86,7 @@ fun ConfigureMenuContent(b: ConfigureMenuState) {
                 if (b.fsNetworkCard.isVisible) ConfigureMenuRow(b.fsNetworkTv.text.toString(), stringResource(R.string.fs_configure_network_desc), R.drawable.ic_network_tunnel) { b.fsNetworkCard.performClick() }
                 if (b.fsOthersCard.isVisible) ConfigureMenuRow(b.fsOthersTv.text.toString(), stringResource(R.string.fs_configure_others_desc), R.drawable.ic_other_settings) { b.fsOthersCard.performClick() }
                 if (b.fsAdvancedCard.isVisible) ConfigureMenuRow(b.fsAdvancedTv.text.toString(), stringResource(R.string.fs_configure_advanced_desc), R.drawable.ic_advanced_settings) { b.fsAdvancedCard.performClick() }
+                if (b.fsCustomSettingsCard.isVisible) ConfigureMenuRow(b.fsCustomSettingsTv.text.toString(), stringResource(R.string.fs_configure_custom_settings_desc), R.drawable.ic_device_lock) { b.fsCustomSettingsCard.performClick() }
             }
         }
     }

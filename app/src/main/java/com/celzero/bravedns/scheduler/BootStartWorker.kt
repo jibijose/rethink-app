@@ -58,7 +58,14 @@ class BootStartWorker(context: Context, params: WorkerParameters) :
         return Result.success()
     }
 
-    private fun canAutoStartVpn(eventType: String): Boolean {
+    private suspend fun canAutoStartVpn(eventType: String): Boolean {
+        try {
+            AutomationManager.init(applicationContext)
+            AutomationManager.checkAndRunCatchUp(applicationContext)
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_VPN, "Error during automation catch-up on boot: ${e.message}", e)
+        }
+
         // MY_PACKAGE_REPLACED is intentionally exempt from this check so an app update
         // can restore a previously-running VPN.
         if (eventType != PACKAGE_REPLACED_EVENT && !persistentState.prefAutoStartBootUp) {

@@ -100,6 +100,9 @@ class VpnControlReceiver: BroadcastReceiver(), KoinComponent {
         const val ACTION_WG_RESUME = "com.celzero.bravedns.intent.action.WG_RESUME"
         const val ACTION_DNS_SET = "com.celzero.bravedns.intent.action.DNS_SET"
         const val ACTION_DNS_SETTINGS = "com.celzero.bravedns.intent.action.DNS_SETTINGS"
+        const val ACTION_RUN_STATE = "com.celzero.bravedns.intent.action.RUN_STATE"
+        const val ACTION_LOAD_STATE = "com.celzero.bravedns.intent.action.LOAD_STATE"
+        const val ACTION_IMPORT_STATE = "com.celzero.bravedns.intent.action.IMPORT_STATE"
         const val EXTRA_SENDER = "sender"
         const val EXTRA_WG_IDS = "wg_ids"
         const val EXTRA_DNS_TYPE = "dns_type"
@@ -152,14 +155,41 @@ class VpnControlReceiver: BroadcastReceiver(), KoinComponent {
                 handleWgAction(context, intent, callerPkg)
             ACTION_DNS_SET -> handleDnsSet(context, intent, callerPkg)
             ACTION_DNS_SETTINGS -> handleDnsSettings(context, intent, callerPkg)
+            ACTION_RUN_STATE, ACTION_LOAD_STATE, ACTION_IMPORT_STATE ->
+                handleStateAction(context, intent)
             else -> {
-                Logger.w(LOG_TAG_VPN, "$TAG Received unknown action: ${intent.action}")
-                logAutomationEvent(
-                    EventType.SYSTEM_EVENT,
-                    Severity.MEDIUM,
-                    "Unknown automation action ignored",
-                    "caller: $callerPkg, action: ${intent.action}"
+                if (intent.hasExtra("state") || intent.hasExtra("file") || intent.hasExtra("state_name")) {
+                    handleStateAction(context, intent)
+                } else {
+                    Logger.w(LOG_TAG_VPN, "$TAG Received unknown action: ${intent.action}")
+                    logAutomationEvent(
+                        EventType.SYSTEM_EVENT,
+                        Severity.MEDIUM,
+                        "Unknown automation action ignored",
+                        "caller: $callerPkg, action: ${intent.action}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleStateAction(context: Context, intent: Intent) {
+        val stateIdentifier = StateIntentReceiver.extractStateExtra(intent)
+        if (stateIdentifier.isNullOrBlank()) {
+            Logger.w(LOG_TAG_VPN, "$TAG missing state extra for ${intent.action}")
+            return
+        }
+        Logger.i(LOG_TAG_VPN, "$TAG handling ${intent.action} for state: $stateIdentifier")
+        val pendingResult = goAsync()
+        appScope.launch {
+            try {
+                com.celzero.bravedns.scheduler.AutomationManager.runStateFile(
+                    context = context.applicationContext,
+                    stateIdentifier = stateIdentifier,
+                    source = "Tasker Intent (${intent.action})"
                 )
+            } finally {
+                pendingResult.finish()
             }
         }
     }

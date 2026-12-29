@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lbl_custom_settings" translatable="false">Custom settings</string>
+    <string name="fs_configure_custom_settings_desc" translatable="false">App lock and state export</string>
+    <string name="lbl_export_state" translatable="false">Export State to JSON</string>
+    <string name="lbl_export_state_desc" translatable="false">Save current rethink start/stop state to a JSON file</string>
+    <string name="lbl_import_state" translatable="false">Import State from JSON</string>
+    <string name="lbl_import_state_desc" translatable="false">Load rethink start/stop state and firewall rules from a JSON file</string>
+    <string name="lbl_import_commands" translatable="false">Import Commands from JSON</string>
+    <string name="lbl_import_commands_desc" translatable="false">Load commands from rethink_command.json to automate tasks</string>
+    <string name="lbl_export_excel" translatable="false">Export Stats to XLS</string>
+    <string name="lbl_export_excel_desc" translatable="false">Export all network stats to rethink_stats.xls</string>
+</resources>

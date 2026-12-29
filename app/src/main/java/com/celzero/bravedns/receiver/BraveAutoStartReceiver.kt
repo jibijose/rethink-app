@@ -21,6 +21,7 @@ import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.celzero.bravedns.scheduler.AutomationManager
 import com.celzero.bravedns.scheduler.BootStartWorker
 import com.celzero.bravedns.scheduler.BootStartWorker.Companion.BOOT_COMPLETE_EVENT
 import com.celzero.bravedns.scheduler.BootStartWorker.Companion.PACKAGE_REPLACED_EVENT
@@ -49,6 +50,11 @@ class BraveAutoStartReceiver : BroadcastReceiver(), KoinComponent {
         // Resync active tile even if auto-start is skipped so a stale ON tile
         // left from before reboot resets promptly.
         QuickSettingsTileHelper.requestTileUpdate(context.applicationContext ?: context)
+        try {
+            AutomationManager.init(context)
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_VPN, "Error initializing AutomationManager on broadcast: ${e.message}", e)
+        }
 
         // MY_PACKAGE_REPLACED is intentionally exempt: after an app update we want to
         // restore a previously-running VPN regardless of the boot-up toggle.
